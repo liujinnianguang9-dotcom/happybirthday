@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>Wilson's Birthday Universe - Mega Fireworks</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; font-family: sans-serif; }
+        #webgl { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 1; }
+        #fireworks { position: absolute; top: 0; left: 0; width: 100%; height: 100%; z-index: 2; pointer-events: none; }
+        #ui { position: fixed; top: 20px; left: 20px; z-index: 100; color: #fff; }
+        #video { width: 160px; height: 120px; border: 2px solid #555; background: #222; transform: scaleX(-1); display: block; border-radius: 4px; }
+        .controls { background: rgba(0,0,0,0.6); padding: 10px; border-radius: 8px; margin-top: 10px; pointer-events: auto; }
+        button { background: #e74c3c; color: white; border: none; padding: 10px 15px; cursor: pointer; border-radius: 4px; font-weight: bold; }
+        #loading-overlay { position: fixed; inset: 0; background: #000; display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 1000; color: #fff; }
+        
+        #birthday-modal {
+            position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+            color: #d088ff; font-size: 60px; font-weight: 900; text-align: center;
+            text-shadow: 0 0 20px #9b59b6, 0 0 40px #8e44ad, 0 0 80px #ffffff;
+            font-family: 'Arial Black', Gadget, sans-serif;
+            opacity: 0; transition: opacity 0.8s ease-in-out;
+            pointer-events: none; z-index: 500; width: 100%;
+        }
+    </style>
+</head>
+<body>
+
+<audio id="bgm" loop preload="auto">
+    <source src="ww.mp3" type="audio/mpeg">
+</audio>
+
+<div id="birthday-modal">HAPPY BIRTHDAY<br>MY WILSON!</div>
+
+<div id="loading-overlay">
+    <div style="margin-bottom:20px; font-size: 18px; letter-spacing: 2px;">PREPARING UNIVERSE FOR WILSON...</div>
+    <button onclick="skipLoading()">START SURPRISE</button>
+</div>
+
+<div id="ui">
+    <video id="video" autoplay playsinline muted></video>
+    <div class="controls">
+        <div>Status: <b id="status">Waiting...</b></div>
+        <div style="font-size: 11px; color: #aaa; margin: 5px 0;">🖐 Open: Bloom | ✊ Fist: Next Shape</div>
+        <button onclick="forceNext()">Next Effect</button>
+    </div>
+</div>
+
+<div id="webgl"></div>
+<canvas id="fireworks"></canvas>
+
+<script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+window.stage = 0;
+window.isClosed = false;
+let lastFistState = false;
+let textLockTimer = null; 
+const PARTICLE_COUNT = 20000; 
+
+// --- 祝福短语库 ---
+const BLESSINGS = [
+    "LOVE YOU ALWAYS", 
+    "STAY SHINING", 
+    "MY UNIVERSE", 
+    "FOREVER YOURS", 
+    "SWEETEST WILSON", 
+    "BORN TO BE LOVED", 
+    "BEST WISHES", 
+    "SHINE BRIGHT", 
+    "YOU ARE MAGIC",
+    "HAPPY BIRTHDAY"
+];
+
+// --- 场景初始化 ---
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 2000);
+camera.position.z = 60;
+
+const renderer = new THREE.WebGLRenderer({ antialias: false, alpha: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+document.getElementById('webgl').appendChild(renderer.domElement);
+
+// 星空
+const starGeo = new THREE.BufferGeometry();
+const starPos = new Float32Array(5000 * 3);
+for(let i=0; i<5000*3; i++) starPos[i] = (Math.random()-0.5)*1200;
+starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+const starField = new THREE.Points(starGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.6, transparent: true, opacity: 0.4 }));
+scene.add(starField);
+
+// 后期合成 (增强辉光强度)
+const renderScene = new RenderPass(scene, camera);
+const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.8, 0.4, 0.8);
+const composer = new EffectComposer(renderer);
+composer.addPass(renderScene);
+composer.addPass(bloomPass);
+
+// 粒子系统
+const geo = new THREE.BufferGeometry();
+const pos = new Float32Array(PARTICLE_COUNT * 3);
+const target = new Float32Array(PARTICLE_COUNT * 3);
+const colors = new Float32Array(PARTICLE_COUNT * 3);
+for(let i=0; i<PARTICLE_COUNT*3; i++) { pos[i] = (Math.random()-0.5)*200; colors[i] = 1.0; }
+geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+const points = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.28, vertexColors: true, blending: THREE.AdditiveBlending, transparent: true, opacity: 1.0, depthWrite: false }));
+scene.add(points);
+
+const updateT = (i, x, y, z, r, g, b) => {
+    target[i*3]=x; target[i*3+1]=y; target[i*3+2]=z;
+    colors[i*3]=r; colors[i*3+1]=g; colors[i*3+2]=b;
+};
+
+// 预渲染文字
+function createTextPoints(text1, text2) {
+    const canvas = document.createElement('canvas');
+    const tctx = canvas.getContext('2d');
+    canvas.width = 1200; canvas.height = 600;
+    tctx.fillStyle = 'white';
+    tctx.font = '900 110px "Arial Black"';
+    tctx.textAlign = 'center';
+    tctx.fillText(text1, 600, 240);
+    tctx.font = '900 80px "Arial Black"';
+    tctx.fillText(text2, 600, 380);
+    const imgData = tctx.getImageData(0, 0, 1200, 600).data;
+    const pts = [];
+    for(let y=0; y<600; y+=3) {
+        for(let x=0; x<1200; x+=3) {
+            if(imgData[(y*1200+x)*4+3] > 128) pts.push({x: -(x-600)*0.16, y: (300-y)*0.16});
+        }
+    }
+    return pts;
+}
+const textPoints = createTextPoints("HAPPY BIRTHDAY", "TO MY LOVE WILSON");
+
+const shapes = [
+    (i) => { // 0. 爱心
+        const t = Math.random()*Math.PI*2;
+        const x = 16 * Math.pow(Math.sin(t),3), y = 13*Math.cos(t)-5*Math.cos(2*t)-2*Math.cos(3*t)-Math.cos(4*t);
+        updateT(i, x*1.1, y*1.1, (Math.random()-0.5)*5, 1, 0.1, 0.4);
+    },
+    (i) => { // 1. 天王星
+        if(i < 13000) { 
+            const u=Math.random(), v=Math.random(), theta=2*Math.PI*u, phi=Math.acos(2*v-1);
+            updateT(i, 13*Math.sin(phi)*Math.cos(theta), 13*Math.sin(phi)*Math.sin(theta), 13*Math.cos(phi), 0.3, 0.9, 1);
+        } else { 
+            const r=18+Math.random()*9, a=Math.random()*Math.PI*2;
+            const x = r*Math.cos(a), z_base = r*Math.sin(a), y_base = (Math.random()-0.5) * 1.8;
+            const angle = Math.PI / 6; 
+            updateT(i, x, y_base * Math.cos(angle) - z_base * Math.sin(angle), y_base * Math.sin(angle) + z_base * Math.cos(angle), 0.6, 0.95, 1);
+        }
+    },
+    (i) => { // 2. 蛋糕
+        if(i < 8000) { const r=18, a=Math.random()*Math.PI*2, h=Math.random()*8-12; updateT(i, r*Math.cos(a), h, r*Math.sin(a), 0.9, 0.5, 1); }
+        else if (i < 14000) { const r=13, a=Math.random()*Math.PI*2, h=Math.random()*8-4; updateT(i, r*Math.cos(a), h, r*Math.sin(a), 0.4, 0.8, 1); }
+        else if (i < 17000) { const r=8, a=Math.random()*Math.PI*2, h=Math.random()*8+4; updateT(i, r*Math.cos(a), h, r*Math.sin(a), 1, 0.9, 0.6); }
+        else { 
+            const a = ((i % 8) / 8) * Math.PI * 2;
+            updateT(i, 6 * Math.cos(a), (Math.random()>0.3?12+Math.random()*5:17+Math.random()*3), 6 * Math.sin(a), 1, 0.6, 0.2);
+        }
+    },
+    (i) => { // 3. 蝴蝶
+        const t = Math.random()*Math.PI*12, r = Math.exp(Math.cos(t))-2*Math.cos(4*t)+Math.pow(Math.sin(t/12),5);
+        updateT(i, Math.sin(t)*r*5, Math.cos(t)*r*5, (Math.random()-0.5)*10, 0.7, 0.2, 1);
+    },
+    (i) => { // 4. 文字
+        const tp = textPoints[i % textPoints.length];
+        updateT(i, tp.x, tp.y, (Math.random()-0.5)*2, 1, 1, 1); 
+    }
+];
+
+window.applyShape = function() {
+    for(let i=0; i<PARTICLE_COUNT; i++) shapes[window.stage](i);
+    geo.attributes.color.needsUpdate = true;
+};
+
+window.forceNext = function() {
+    window.stage = (window.stage + 1) % 5;
+    window.isClosed = true;
+    applyShape();
+    const modal = document.getElementById('birthday-modal');
+    if(window.stage === 4) { modal.style.opacity = 1; setTimeout(() => { modal.style.opacity = 0; }, 8000); }
+    else modal.style.opacity = 0;
+    if(textLockTimer) clearTimeout(textLockTimer);
+    textLockTimer = setTimeout(() => { if(window.stage !== 4 || !lastFistState) window.isClosed = false; }, 1500);
+};
+
+// --- 多层次烟花引擎 ---
+const fwCanvas = document.getElementById('fireworks');
+const ctx = fwCanvas.getContext('2d');
+fwCanvas.width = window.innerWidth;
+fwCanvas.height = window.innerHeight;
+let fireworks = [];
+let floatingTexts = [];
+
+function spawnFW() {
+    const x = Math.random() * fwCanvas.width;
+    const y = Math.random() * fwCanvas.height * 0.45;
+    const hue = Math.random() * 360;
+    const col = `hsl(${hue}, 100%, 75%)`;
+    const colBright = `hsl(${hue}, 100%, 90%)`;
+    
+    // 核心快碎裂粒子 (大的)
+    for(let i=0; i<60; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = Math.random() * 14 + 4;
+        fireworks.push({x, y, vx:Math.cos(angle)*speed, vy:Math.sin(angle)*speed, a:1, col:colBright, size:3});
+    }
+    // 外层慢闪烁粒子
+    for(let i=0; i<80; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = Math.random() * 8 + 1;
+        fireworks.push({x, y, vx:Math.cos(angle)*speed, vy:Math.sin(angle)*speed, a:1, col:col, size:1.5, flicker:true});
+    }
+    // 随机短语
+    floatingTexts.push({ 
+        x, y, 
+        text: BLESSINGS[Math.floor(Math.random()*BLESSINGS.length)], 
+        opacity: 1, 
+        vy: -0.6, 
+        size: 24 + Math.random() * 12 
+    });
+}
+
+function animate() {
+    const p = geo.attributes.position.array;
+    const speed = window.isClosed ? 0.09 : 0.035;
+    const time = Date.now() * 0.002;
+
+    for(let i=0; i<PARTICLE_COUNT; i++) {
+        let factor = (window.isClosed || window.stage === 4) ? 1.0 : 2.6;
+        let tx = target[i*3] * factor + Math.sin(time + i*0.1) * 0.15;
+        let ty = target[i*3+1] * factor + Math.cos(time + i*0.1) * 0.15;
+        let tz = target[i*3+2] * factor;
+        p[i*3] += (tx - p[i*3]) * speed; p[i*3+1] += (ty - p[i*3+1]) * speed; p[i*3+2] += (tz - p[i*3+2]) * speed;
+    }
+    geo.attributes.position.needsUpdate = true;
+    points.rotation.y += 0.0035;
+    starField.rotation.y -= 0.0006;
+
+    // --- Canvas 渲染增强 ---
+    ctx.clearRect(0,0,fwCanvas.width, fwCanvas.height);
+    // 增加最后阶段烟花的生成频率
+    if(window.stage === 4 && Math.random()<0.12) spawnFW();
+
+    fireworks.forEach((f, idx) => {
+        f.x+=f.vx; f.y+=f.vy; 
+        f.vy+=0.15; // 重力
+        f.vx*=0.98; // 空气阻力
+        f.a*=0.95;  // 消散
+        
+        ctx.globalAlpha = f.a;
+        // 闪烁粒子效果
+        if(f.flicker) ctx.globalAlpha = f.a * (Math.random() > 0.5 ? 1 : 0.3);
+        
+        ctx.fillStyle = f.col;
+        ctx.beginPath();
+        ctx.arc(f.x, f.y, f.size, 0, Math.PI*2);
+        ctx.fill();
+        
+        if(f.a < 0.05) fireworks.splice(idx, 1);
+    });
+
+    floatingTexts.forEach((ft, idx) => {
+        ft.y += ft.vy; ft.opacity *= 0.988;
+        ctx.globalAlpha = ft.opacity;
+        ctx.shadowBlur = 15;
+        ctx.shadowColor = "#d088ff";
+        ctx.fillStyle = "#ffffff";
+        ctx.font = `900 ${ft.size}px "Arial Black"`;
+        ctx.textAlign = "center";
+        ctx.fillText(ft.text, ft.x, ft.y);
+        ctx.shadowBlur = 0; // 重置阴影防止影响后续绘制
+        if(ft.opacity < 0.03) floatingTexts.splice(idx, 1);
+    });
+
+    composer.render();
+    requestAnimationFrame(animate);
+}
+
+// AI 手势
+async function initMP() {
+    try {
+        const { FilesetResolver, GestureRecognizer } = await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3");
+        const vision = await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.3/wasm");
+        const recognizer = await GestureRecognizer.createFromOptions(vision, {
+            baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task", delegate: "GPU" },
+            runningMode: "VIDEO"
+        });
+        const video = document.getElementById('video');
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        video.srcObject = stream;
+        video.onloadeddata = () => {
+            document.getElementById('status').innerText = "Scanning Active";
+            const detect = () => {
+                if (video.readyState >= 2) {
+                    const results = recognizer.recognizeForVideo(video, performance.now());
+                    if (results && results.gestures.length > 0) {
+                        const gName = results.gestures[0][0].categoryName;
+                        const isFist = (gName === "Closed_Fist");
+                        document.getElementById('status').innerText = gName.replace('_', ' ');
+                        if(isFist && !lastFistState) window.forceNext();
+                        if(window.stage !== 4) window.isClosed = isFist;
+                        lastFistState = isFist;
+                    } else { if(window.stage !== 4) window.isClosed = false; lastFistState = false; }
+                }
+                requestAnimationFrame(detect);
+            };
+            detect();
+        };
+    } catch (e) { document.getElementById('status').innerText = "Manual Mode"; }
+}
+
+window.skipLoading = function() {
+    document.getElementById('loading-overlay').remove();
+    const bgm = document.getElementById('bgm');
+    bgm.play().catch(() => {});
+    applyShape();
+    initMP();
+};
+
+window.addEventListener('resize', () => {
+    camera.aspect = window.innerWidth/window.innerHeight; camera.updateProjectionMatrix();
+    renderer.setSize(window.innerWidth, window.innerHeight); composer.setSize(window.innerWidth, window.innerHeight);
+    fwCanvas.width = window.innerWidth; fwCanvas.height = window.innerHeight;
+});
+
+animate();
+</script>
+</body>
+</html>
